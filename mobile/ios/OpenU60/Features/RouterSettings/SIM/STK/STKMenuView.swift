@@ -53,7 +53,7 @@ struct STKMenuView: View {
         } header: {
             Text("USSD")
         } footer: {
-            Text("发送运营商服务代码以查询余额、流量套餐等。")
+            Text("发送运营商服务代码以查询余额、流量套餐等。部分数据卡或固件不支持 USSD，此时会提示 OPERATION_NOT_SUPPORTED。")
         }
     }
 
@@ -97,6 +97,14 @@ struct STKMenuView: View {
             if !viewModel.stkText.isEmpty {
                 Text(viewModel.stkText).textSelection(.enabled)
             }
+            if viewModel.stkMenu.items.isEmpty && !viewModel.stkBusy {
+                Button {
+                    Task { await viewModel.retrySTK() }
+                } label: {
+                    Label("重新初始化 STK", systemImage: "arrow.clockwise")
+                }
+                .disabled(viewModel.isLoading)
+            }
             ForEach(viewModel.stkMenu.items) { item in
                 Button(item.label) {
                     Task { await viewModel.selectSTKItem(item) }
@@ -138,7 +146,7 @@ struct STKMenuView: View {
         } header: {
             Text(viewModel.stkMenu.title.isEmpty ? "SIM 工具箱" : viewModel.stkMenu.title)
         } footer: {
-            Text("由 SIM 卡提供的运营商服务")
+            Text("由 SIM 卡提供的运营商服务。若一直没有菜单，说明这张卡或固件不提供 SIM 工具包。")
         }
         .disabled(viewModel.isLoading || viewModel.stkBusy)
     }

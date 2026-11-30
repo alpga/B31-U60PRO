@@ -144,6 +144,14 @@ final class STKViewModel {
         }
     }
 
+    /// Re-runs the SIM Toolkit initialisation; the card only offers its menu
+    /// once the terminal asks, and some networks deliver it late.
+    func retrySTK() async {
+        stkPollingStopped = false
+        stkNotSupported = false
+        await loadSTKMenu()
+    }
+
     func selectSTKItem(_ item: STKMenuItem) async {
         await stkAction("select", body: ["item_id": item.id])
     }
