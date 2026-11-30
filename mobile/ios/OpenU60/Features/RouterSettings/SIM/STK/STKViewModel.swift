@@ -134,8 +134,11 @@ final class STKViewModel {
     /// Asks the agent whether the card carries the STK applet at all.
     private func noteMissingApplet() async {
         guard let card = try? await client.getJSON("/api/sim/ef-dir") else { return }
+        // A missing A000000009 application does not mean the card lacks STK: on a
+        // USIM the toolkit lives inside the USIM application. The firmware simply
+        // never forwards the menu, so say that instead of blaming the card.
         if card["stk_applet"] as? Bool == false {
-            stkReason = "这张 SIM 卡没有 SIM 工具包（卡返回 6A82），因此无法显示运营商菜单。"
+            stkReason = "固件未向第三方应用开放 SIM 工具包通道，因此读不到运营商菜单。"
         }
     }
 
