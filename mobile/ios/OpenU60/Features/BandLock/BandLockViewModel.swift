@@ -16,6 +16,14 @@ final class BandLockViewModel {
         self.authManager = authManager
     }
 
+    func toggleNRNsaBand(_ band: String) {
+        if config.nrNsaBands.contains(band) {
+            config.nrNsaBands.remove(band)
+        } else {
+            config.nrNsaBands.insert(band)
+        }
+    }
+
     func toggleNRBand(_ band: String) {
         if config.nrBands.contains(band) {
             config.nrBands.remove(band)
@@ -32,24 +40,44 @@ final class BandLockViewModel {
         }
     }
 
-    func applyNRLock() async {
-        guard !config.nrBands.isEmpty else {
-            showMessage("请至少选择一个 NR 频段", isError: true)
+    /// Locks one 5G mode on its own: SA and NSA are separate settings on the modem.
+    func applyNRLock(mode: String) async {
+        let nsa = mode.uppercased() == "NSA"
+        let bands = nsa ? config.nrNsaBands : config.nrBands
+        guard !bands.isEmpty else {
+            showMessage("请至少选择一个 5G \(mode) 频段", isError: true)
             return
         }
         isLoading = true
-        let bandStr = config.nrBandString
+        let bandStr = nsa ? config.nrNsaBandString : config.nrBandString
 
         do {
-            // Lock NSA bands
-            let _ = try await client.postJSON("/api/cell/band/nr", body: ["nr5g_type": "nsa", "nr5g_band": bandStr])
-            // Lock SA bands
-            let _ = try await client.postJSON("/api/cell/band/nr", body: ["nr5g_type": "sa", "nr5g_band": bandStr])
-            showMessage("NR 频段已锁定：\(bandStr)", isError: false)
+            let _ = try await client.postJSON(
+                "/api/cell/band/nr",
+                body: ["nr5g_type": mode, "nr5g_band": bandStr]
+            )
+            showMessage("5G \(mode) 频段已锁定：\(bandStr)", isError: false)
         } catch {
             showMessage("失败：\(error.localizedDescription)", isError: true)
         }
         isLoading = false
+    }
+
+    /// Reads what the modem currently holds so the screen opens on the real state.
+    func loadCurrentLocks() async {
+        do {
+            let data = try await client.getJSON("/api/cell/band")
+            config.nrBands = Self.bandSet(data["nr5g_sa_band_lock"])
+            config.nrNsaBands = Self.bandSet(data["nr5g_nsa_band_lock"])
+            config.lteBands = Self.bandSet(data["lte_band_lock"])
+        } catch {
+            // A missing lock list is not worth an error banner; the grid just starts empty.
+        }
+    }
+
+    private static func bandSet(_ value: Any?) -> Set<String> {
+        guard let text = value as? String, !text.isEmpty, !text.hasPrefix("0x") else { return [] }
+        return Set(text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
     }
 
     func applyLTELock() async {

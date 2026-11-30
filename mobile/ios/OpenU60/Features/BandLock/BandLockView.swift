@@ -23,15 +23,28 @@ struct BandLockView: View {
                 .disabled(viewModel.isLoading)
             }
 
-            Section("5G NR 频段") {
+            Section("5G NSA 频段") {
+                bandGrid(bands: BandConfig.commonNRBands, selected: viewModel.config.nrNsaBands, technology: .nr) {
+                    viewModel.toggleNRNsaBand($0)
+                }
+
+                Button {
+                    Task { await viewModel.applyNRLock(mode: "NSA") }
+                } label: {
+                    Label("应用 NSA 锁定", systemImage: "lock.fill")
+                }
+                .disabled(viewModel.config.nrNsaBands.isEmpty || viewModel.isLoading)
+            }
+
+            Section("5G SA 频段") {
                 bandGrid(bands: BandConfig.commonNRBands, selected: viewModel.config.nrBands, technology: .nr) {
                     viewModel.toggleNRBand($0)
                 }
 
                 Button {
-                    Task { await viewModel.applyNRLock() }
+                    Task { await viewModel.applyNRLock(mode: "SA") }
                 } label: {
-                    Label("应用 NR 锁定", systemImage: "lock.fill")
+                    Label("应用 SA 锁定", systemImage: "lock.fill")
                 }
                 .disabled(viewModel.config.nrBands.isEmpty || viewModel.isLoading)
             }
@@ -49,6 +62,7 @@ struct BandLockView: View {
                 .disabled(viewModel.config.lteBands.isEmpty || viewModel.isLoading)
             }
         }
+        .task { await viewModel.loadCurrentLocks() }
         .navigationTitle("频段锁定")
         .overlay {
             if viewModel.isLoading {
