@@ -10,7 +10,9 @@ struct BandConfig: Equatable {
     static let empty = BandConfig()
 
     static let commonNRBands = ["1", "2", "3", "5", "7", "8", "12", "20", "25", "28", "38", "40", "41", "48", "66", "71", "77", "78", "79"]
-    static let commonLTEBands = ["1", "2", "3", "4", "5", "7", "8", "12", "13", "14", "17", "20", "25", "26", "28", "29", "30", "32", "38", "39", "40", "41", "42", "43", "46", "48", "66", "71"]
+    // B15 is listed so the grid can show it greyed out; this firmware does not
+    // accept it. The authoritative list comes from `/api/cell/band`.
+    static let commonLTEBands = ["1", "2", "3", "4", "5", "7", "8", "12", "13", "14", "15", "17", "20", "25", "26", "28", "29", "30", "32", "38", "39", "40", "41", "42", "43", "46", "48", "66", "71"]
 
     var nrNsaBandString: String {
         nrNsaBands.sorted { (Int($0) ?? 0) < (Int($1) ?? 0) }.joined(separator: ",")

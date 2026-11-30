@@ -4,6 +4,9 @@ import SwiftUI
 @MainActor
 final class BandLockViewModel {
     var config: BandConfig = .empty
+    /// Bands this firmware can lock; anything else is shown greyed out.
+    var supportedNR: Set<String> = []
+    var supportedLTE: Set<String> = []
     var isLoading: Bool = false
     var message: String?
     var messageIsError: Bool = false
@@ -70,12 +73,21 @@ final class BandLockViewModel {
             config.nrBands = Self.bandSet(data["nr5g_sa_band_lock"])
             config.nrNsaBands = Self.bandSet(data["nr5g_nsa_band_lock"])
             config.lteBands = Self.bandSet(data["lte_band_lock"])
+            supportedNR = Self.bandSet(data["supported_nr_bands"])
+            supportedLTE = Self.bandSet(data["supported_lte_bands"])
         } catch {
             // A missing lock list is not worth an error banner; the grid just starts empty.
         }
     }
 
     private static func bandSet(_ value: Any?) -> Set<String> {
+        if let list = value as? [Any] {
+            return Set(list.compactMap { item in
+                if let s = item as? String { return s }
+                if let n = item as? Int { return String(n) }
+                return nil
+            })
+        }
         guard let text = value as? String, !text.isEmpty, !text.hasPrefix("0x") else { return [] }
         return Set(text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
     }

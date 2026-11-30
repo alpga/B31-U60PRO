@@ -24,7 +24,8 @@ struct BandLockView: View {
             }
 
             Section("5G NSA 频段") {
-                bandGrid(bands: BandConfig.commonNRBands, selected: viewModel.config.nrNsaBands, technology: .nr) {
+                bandGrid(bands: BandConfig.commonNRBands, selected: viewModel.config.nrNsaBands,
+                         technology: .nr, supported: viewModel.supportedNR) {
                     viewModel.toggleNRNsaBand($0)
                 }
 
@@ -37,7 +38,8 @@ struct BandLockView: View {
             }
 
             Section("5G SA 频段") {
-                bandGrid(bands: BandConfig.commonNRBands, selected: viewModel.config.nrBands, technology: .nr) {
+                bandGrid(bands: BandConfig.commonNRBands, selected: viewModel.config.nrBands,
+                         technology: .nr, supported: viewModel.supportedNR) {
                     viewModel.toggleNRBand($0)
                 }
 
@@ -50,7 +52,8 @@ struct BandLockView: View {
             }
 
             Section("LTE 频段") {
-                bandGrid(bands: BandConfig.commonLTEBands, selected: viewModel.config.lteBands, technology: .lte) {
+                bandGrid(bands: BandConfig.commonLTEBands, selected: viewModel.config.lteBands,
+                         technology: .lte, supported: viewModel.supportedLTE) {
                     viewModel.toggleLTEBand($0)
                 }
 
@@ -73,13 +76,17 @@ struct BandLockView: View {
         }
     }
 
-    private func bandGrid(bands: [String], selected: Set<String>, technology: BandTechnology, toggle: @escaping (String) -> Void) -> some View {
+    private func bandGrid(bands: [String], selected: Set<String>, technology: BandTechnology,
+                          supported: Set<String>, toggle: @escaping (String) -> Void) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 8) {
             ForEach(bands, id: \.self) { band in
                 BandButton(
                     band: band,
                     isSelected: selected.contains(band),
                     spec: technology.spec(for: band),
+                    // An empty list means the query failed; showing everything as
+                    // usable beats greying out the whole screen.
+                    isSupported: supported.isEmpty || supported.contains(band),
                     toggle: { toggle(band) }
                 )
             }
@@ -94,12 +101,15 @@ private struct BandButton: View {
     let band: String
     let isSelected: Bool
     let spec: BandSpec?
+    /// False when this firmware cannot lock the band; the chip is greyed and inert.
+    let isSupported: Bool
     let toggle: () -> Void
 
     @State private var showDetail = false
 
     var body: some View {
         Button {
+            guard isSupported else { return }
             toggle()
         } label: {
             VStack(spacing: 1) {
@@ -116,8 +126,10 @@ private struct BandButton: View {
             .background(isSelected ? Color.accentColor : Color.gray.opacity(0.2),
                         in: RoundedRectangle(cornerRadius: 6))
             .foregroundStyle(isSelected ? .white : .primary)
+            .opacity(isSupported ? 1 : 0.35)
         }
         .buttonStyle(.plain)
+        .disabled(!isSupported)
         .simultaneousGesture(
             LongPressGesture(minimumDuration: 0.5)
                 .onEnded { _ in
