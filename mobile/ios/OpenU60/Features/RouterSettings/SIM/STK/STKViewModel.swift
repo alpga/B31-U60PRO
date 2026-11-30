@@ -121,8 +121,21 @@ final class STKViewModel {
         defer { isLoading = false }
         do {
             applySTK(try await client.getJSON("/api/stk/menu"))
+            // A card without the STK application never answers SET UP MENU; saying
+            // so up front beats an endless "正在初始化".
+            if stkMenu.items.isEmpty {
+                await noteMissingApplet()
+            }
         } catch {
             failSTK(error)
+        }
+    }
+
+    /// Asks the agent whether the card carries the STK applet at all.
+    private func noteMissingApplet() async {
+        guard let card = try? await client.getJSON("/api/sim/ef-dir") else { return }
+        if card["stk_applet"] as? Bool == false {
+            stkReason = "这张 SIM 卡没有 SIM 工具包（卡返回 6A82），因此无法显示运营商菜单。"
         }
     }
 
