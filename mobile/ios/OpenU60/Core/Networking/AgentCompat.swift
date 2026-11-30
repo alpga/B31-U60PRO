@@ -139,7 +139,9 @@ enum AgentCompat {
                 "dmz_enabled": data["dmz_enable"] ?? "0",
                 "dmz_ip": data["dmz_ip"] ?? "",
                 "firewall_level": ((data["level"] as? String) ?? "Medium").lowercased(),
-                "wan_ping_filter": data["wan_ping_enable"] ?? "0",
+                // `wan_ping_enable` is the positive flag; the screen shows a filter,
+                // so "0" (ping disabled) means the filter is on.
+                "wan_ping_filter": (String(describing: data["wan_ping_enable"] ?? "1") == "0") ? "1" : "0",
                 "port_forward_switch": data["portforward_enable"] ?? "0",
             ]
             value = firewall
@@ -160,10 +162,10 @@ enum AgentCompat {
             let dns: [String: Any] = [
                 "mode": automatic ? "automatic" : "manual",
                 "primary": automatic
-                    ? (leased.first ?? "")
+                    ? (leased.first ?? (data["prefer_dns_manual"] as? String ?? ""))
                     : (data["prefer_dns_manual"] as? String ?? ""),
                 "secondary": automatic
-                    ? (leased.dropFirst().first ?? "")
+                    ? (leased.dropFirst().first ?? (data["standby_dns_manual"] as? String ?? ""))
                     : (data["standby_dns_manual"] as? String ?? ""),
                 "proxy_running": false,
                 "doh_url": "",
