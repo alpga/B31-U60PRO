@@ -71,6 +71,11 @@ struct FirewallSettingsView: View {
                     TextField("DMZ 主机 IP", text: $viewModel.editDmzIP)
                         .keyboardType(.decimalPad)
                         .autocorrectionDisabled()
+                    if let problem = viewModel.dmzValidation {
+                        Text(problem)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
                 }
                 Button {
                     Task { await viewModel.applyDMZ() }
@@ -78,7 +83,7 @@ struct FirewallSettingsView: View {
                     Text("应用 DMZ")
                         .frame(maxWidth: .infinity)
                 }
-                .disabled(viewModel.isLoading)
+                .disabled(viewModel.isLoading || viewModel.dmzValidation != nil)
             }
 
             Section("端口转发") {

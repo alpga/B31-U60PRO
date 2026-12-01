@@ -169,7 +169,29 @@ final class FirewallSettingsViewModel {
         isLoading = false
     }
 
+    /// Empty when the DMZ form can be applied; otherwise what is missing.
+    var dmzValidation: String? {
+        guard editDmzEnabled else { return nil }
+        let host = editDmzIP.trimmingCharacters(in: .whitespaces)
+        if host.isEmpty { return "启用 DMZ 前请填写主机 IP" }
+        if !Self.isIPv4(host) { return "DMZ 主机 IP 格式不正确（例如 192.168.0.100）" }
+        return nil
+    }
+
+    private static func isIPv4(_ text: String) -> Bool {
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return false }
+        return parts.allSatisfy { part in
+            guard let value = Int(part), (0...255).contains(value) else { return false }
+            return part.count == String(value).count
+        }
+    }
+
     func applyDMZ() async {
+        if let problem = dmzValidation {
+            showMessage(problem, isError: true)
+            return
+        }
         isLoading = true
         do {
             let _ = try await client.putJSON("/api/router/firewall/dmz", body: [
