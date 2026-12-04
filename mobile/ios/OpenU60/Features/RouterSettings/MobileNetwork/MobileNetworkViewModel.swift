@@ -253,7 +253,7 @@ final class MobileNetworkViewModel {
         isLoading = true
         do {
             if enabled {
-                let _ = try await client.postJSON("/api/modem/airplane", body: ["operate_mode": "LPM"])
+                let _ = try await client.postJSON("/api/modem/airplane", body: ["operate_mode": "lpm"])
                 showMessage("飞行模式已开启——蜂窝无线电已关闭", isError: false)
             } else {
                 var succeeded = false

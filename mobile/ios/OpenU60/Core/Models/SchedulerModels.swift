@@ -132,7 +132,7 @@ enum ActionTemplate: String, CaseIterable, Identifiable {
 
     var actionBody: [String: Any]? {
         switch self {
-        case .airplaneOn: return ["operate_mode": "LPM"]
+        case .airplaneOn: return ["operate_mode": "lpm"]
         case .mobileDataOff: return ["cid": 1, "enable": 0, "connect_status": "disconnected"]
         case .guestWifiOff: return ["guest_disabled_2g": "1", "guest_disabled_5g": "1"]
         case .reboot: return nil

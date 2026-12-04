@@ -294,7 +294,7 @@ enum AgentCompat {
         // The app treats anything other than "ONLINE" as airplane mode, so the
         // firmware's own vocabulary is used rather than a private one.
         return [
-            "operate_mode": online ? "ONLINE" : "LPM",
+            "operate_mode": online ? "ONLINE" : "lpm",
             "registered": registered,
             "domain_stat": mode,
         ]
