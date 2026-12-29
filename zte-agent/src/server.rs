@@ -225,6 +225,9 @@ pub fn lane(method: Method, path: &str) -> Lane {
             "/api/at/send"
             | "/api/modem/online"
             | "/api/modem/airplane"
+            | "/api/modem/usage"
+            | "/api/device/shutdown"
+            | "/api/system/restart-agent"
             | "/api/modem/scan"
             | "/api/modem/register"
             | "/api/sms/forward/test"
@@ -254,12 +257,20 @@ pub fn parse_query_usize(query: Option<&str>, key: &str) -> Option<usize> {
     None
 }
 
+/// 与 OpenUI 面板约定的 API 版本号，`/api/version` 用来做握手。
+const API_VERSION: u32 = 1;
+
 fn route_inner(method: &Method, path: &str, state: &AppState, body: &[u8]) -> (u16, Value) {
     crate::httpd::gate::debug_assert_may_block();
     if *method != Method::Get {
         crate::httpd::gate::debug_assert_may_change(path);
     }
     match (method, path) {
+        // 版本握手
+        (&Method::Get, "/api/version") => (
+            200,
+            json!({"ok": true, "data": {"api": API_VERSION, "agent": env!("CARGO_PKG_VERSION")}}),
+        ),
         (&Method::Get, "/api/live-activity") => state.live_activity.status(),
         (&Method::Put, "/api/live-activity") => state.live_activity.register(body),
         (&Method::Delete, "/api/live-activity") => state.live_activity.unregister(),
@@ -291,9 +302,12 @@ fn route_inner(method: &Method, path: &str, state: &AppState, body: &[u8]) -> (u
         // Device (ubus)
         (&Method::Get, "/api/device/battery-info") => network_ext::network_battery_ubus(state),
         (&Method::Get, "/api/device/thermal") => device_ext::device_thermal(state),
+        (&Method::Get, "/api/device/thermal/all") => device_ext::device_thermal_all(state),
+        (&Method::Get, "/api/device/battery/detail") => device_ext::device_battery_detail(state),
         (&Method::Get, "/api/device/charger") => device_ext::device_charger(state),
         (&Method::Get, "/api/device/system") => device_ext::device_system(state),
         (&Method::Post, "/api/device/reboot") => device_ext::device_reboot(state),
+        (&Method::Post, "/api/device/shutdown") => device_ext::device_shutdown(state),
         (&Method::Post, "/api/device/factory-reset") => device_ext::device_factory_reset(state),
         (&Method::Get, "/api/device/charge-control") => device_ext::charge_control_get(state),
         (&Method::Put, "/api/device/charge-control") => device_ext::charge_control_set(state, body),
@@ -306,6 +320,8 @@ fn route_inner(method: &Method, path: &str, state: &AppState, body: &[u8]) -> (u
         // System — process monitor
         (&Method::Get, "/api/system/top") => handlers::system_top(state),
         (&Method::Post, "/api/system/kill-bloat") => handlers::system_kill_bloat(state, body),
+        (&Method::Post, "/api/system/drop-caches") => handlers::system_drop_caches(),
+        (&Method::Post, "/api/system/restart-agent") => device_ext::agent_restart(state),
         // WiFi
         (&Method::Get, "/api/wifi/status") => wifi::wifi_status(state),
         (&Method::Put, "/api/wifi/settings") => wifi::wifi_set(state, body),
@@ -317,6 +333,7 @@ fn route_inner(method: &Method, path: &str, state: &AppState, body: &[u8]) -> (u
         (&Method::Put, "/api/data-usage/cycle") => data_usage::set_cycle(state, body),
         (&Method::Get, "/api/modem/status") => handlers::modem_status(state),
         (&Method::Post, "/api/modem/online") => modem_ext::modem_online_user(state),
+        (&Method::Post, "/api/modem/usage") => crate::qmi_nas::set_usage(state, body),
         (&Method::Get, "/api/modem/data") => modem_ext::modem_data_get(state),
         (&Method::Put, "/api/modem/data") => modem_ext::modem_data_set(state, body),
         (&Method::Post, "/api/modem/airplane") => modem_ext::modem_airplane(state, body),
@@ -442,6 +459,7 @@ fn route_inner(method: &Method, path: &str, state: &AppState, body: &[u8]) -> (u
         (&Method::Post, "/api/stk/respond") => state.stk.request("respond", body),
         (&Method::Post, "/api/stk/cancel") => state.stk.request("cancel", body),
         (&Method::Post, "/api/stk/back") => state.stk.request("back", body),
+        (&Method::Post, "/api/stk/profile") => state.stk.request("profile", body),
         // eSIM profiles
         (&Method::Get, "/api/esim/profiles") => esim::profiles(state),
         (&Method::Get, "/api/esim/chip") => esim::chip(state),

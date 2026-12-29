@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use std::fs;
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::cache;
 use crate::handlers::AppState;
@@ -159,10 +160,208 @@ fn local_epoch_now() -> u64 {
     (now + gmtoff).max(0) as u64
 }
 
+/// B31 上观察到的 thermal zone 编号；固件换版重编号时用硬件名兜底。
+const KNOWN_ZONES: &[(&str, u32)] = &[
+    ("cpu_0", 16),
+    ("cpu_1", 17),
+    ("cpu_2", 18),
+    ("cpu_3", 19),
+    ("modem", 22),     // mdmq6-0
+    ("modem_ss0", 24), // mdmss-0
+    ("modem_ss1", 25), // mdmss-1
+    ("modem_ss2", 26), // mdmss-2
+    ("battery", 39),
+    ("usb", 38),
+    ("eth_phy", 20), // ethphy-0
+    ("pmic", 28),    // pmx75_tz
+    ("xo_therm", 35), // 晶振（环境温度代理）
+    ("pa", 0),       // sdr0_pa
+    ("sdr", 1),      // sdr0
+];
+
+/// 把硬件传感器名映射到面板使用的键（先匹配 `sdr0_pa` 再匹配 `sdr0`）。
+fn friendly_key(type_name: &str, cpu_seen: &mut u32) -> Option<String> {
+    let name = type_name.to_ascii_lowercase();
+    if name.starts_with("cpuss") {
+        let key = format!("cpu_{}", *cpu_seen);
+        *cpu_seen += 1;
+        return Some(key);
+    }
+    let fixed = [
+        ("mdmq6", "modem"),
+        ("mdmss-0", "modem_ss0"),
+        ("mdmss-1", "modem_ss1"),
+        ("mdmss-2", "modem_ss2"),
+        ("sdr0_pa", "pa"),
+        ("sdr0", "sdr"),
+        ("ethphy", "eth_phy"),
+        ("pmx75", "pmic"),
+        ("xo_therm", "xo_therm"),
+    ];
+    for (pattern, key) in fixed {
+        if name.starts_with(pattern) {
+            return Some(key.to_string());
+        }
+    }
+    if name.starts_with("batt") || name.starts_with("bcl") {
+        return Some("battery".to_string());
+    }
+    if name.starts_with("usb") {
+        return Some("usb".to_string());
+    }
+    None
+}
+
+/// GET /api/device/thermal/all — 全部可读 thermal zone（编号表优先，硬件名兜底）。
+pub fn device_thermal_all(_state: &AppState) -> (u16, Value) {
+    let sensors = read_thermal_zones(std::path::Path::new("/sys/class/thermal")).unwrap_or_default();
+    let mut by_zone: HashMap<u32, &Value> = HashMap::new();
+    for sensor in &sensors {
+        if let Some(zone) = sensor["id"]
+            .as_str()
+            .and_then(|id| id.strip_prefix("thermal_zone"))
+            .and_then(|n| n.parse::<u32>().ok())
+        {
+            by_zone.insert(zone, sensor);
+        }
+    }
+
+    let mut data = Map::new();
+    let mut resolved: Vec<&str> = Vec::new();
+    for (key, zone_number) in KNOWN_ZONES {
+        if let Some(zone) = by_zone.get(zone_number) {
+            if let Some(temp) = zone["temperature_c"].as_f64() {
+                data.insert(key.to_string(), json!(temp));
+                resolved.push(key);
+            }
+        }
+    }
+
+    let mut cpu_seen = 0u32;
+    for sensor in &sensors {
+        let Some(temp) = sensor["temperature_c"].as_f64() else {
+            continue;
+        };
+        let Some(name) = sensor["name"].as_str() else {
+            continue;
+        };
+        let Some(key) = friendly_key(name, &mut cpu_seen) else {
+            continue;
+        };
+        if resolved.contains(&key.as_str()) || data.contains_key(&key) {
+            continue;
+        }
+        data.insert(key, json!(temp));
+    }
+
+    let list: Vec<Value> = sensors
+        .iter()
+        .map(|sensor| {
+            json!({
+                "id": sensor["id"],
+                "zone": sensor["id"].as_str()
+                    .and_then(|id| id.strip_prefix("thermal_zone"))
+                    .and_then(|n| n.parse::<u32>().ok()),
+                "name": sensor["name"],
+                "temperature_c": sensor["temperature_c"],
+            })
+        })
+        .collect();
+    data.insert("available".to_string(), json!(!data.is_empty()));
+    data.insert("sensors".to_string(), json!(list));
+    (200, json!({"ok": true, "data": data}))
+}
+
+/// GET /api/device/battery/detail — sysfs 扩展电池信息。
+pub fn device_battery_detail(_state: &AppState) -> (u16, Value) {
+    let read_sysfs = |name: &str| -> Option<String> {
+        fs::read_to_string(format!("/sys/class/power_supply/battery/{name}"))
+            .ok()
+            .map(|s| s.trim().to_string())
+    };
+    let read_i64 = |name: &str| -> Option<i64> { read_sysfs(name)?.parse().ok() };
+
+    let capacity = read_i64("capacity");
+    let status = read_sysfs("status");
+    let voltage_uv = read_i64("voltage_now");
+    let voltage_max_uv = read_i64("voltage_max");
+    let voltage_ocv_uv = read_i64("voltage_ocv");
+    let current_ua = read_i64("current_now");
+    // PM7550B 的 power_now 不可靠，用 V * I 计算。
+    let _ = read_i64("power_now");
+    let temp_tenths = read_i64("temp");
+    let charge_type = read_sysfs("charge_type");
+    let health = read_sysfs("health");
+    let cycle_count = read_i64("cycle_count");
+    let charge_counter_uah = read_i64("charge_counter");
+    let charge_full_uah = read_i64("charge_full");
+    let charge_full_design_uah = read_i64("charge_full_design");
+    let time_to_full = read_i64("time_to_full_avg").filter(|value| *value >= 0);
+    let time_to_empty = read_i64("time_to_empty_avg").filter(|value| *value >= 0);
+
+    let power_mw = voltage_uv
+        .zip(current_ua)
+        .map(|(voltage, current)| (voltage as f64 * current as f64 / 1e9) as i64);
+    let available = capacity.is_some() || status.is_some() || voltage_uv.is_some();
+
+    (
+        200,
+        json!({"ok": true, "data": {
+            "available": available,
+            "capacity": capacity,
+            "status": status,
+            "voltage_mv": voltage_uv.map(|value| value / 1000),
+            "voltage_max_mv": voltage_max_uv.map(|value| value / 1000),
+            "voltage_ocv_mv": voltage_ocv_uv.map(|value| value / 1000),
+            "current_ma": current_ua.map(|value| value / 1000),
+            "power_mw": power_mw,
+            "temperature_c": temp_tenths.map(|value| value as f64 / 10.0),
+            "charge_type": charge_type,
+            "health": health,
+            "cycle_count": cycle_count,
+            "charge_counter_mah": charge_counter_uah.map(|value| value / 1000),
+            "charge_full_mah": charge_full_uah.map(|value| value / 1000),
+            "charge_full_design_mah": charge_full_design_uah.map(|value| value / 1000),
+            "time_to_full_secs": time_to_full,
+            "time_to_empty_secs": time_to_empty,
+        }}),
+    )
+}
+
 pub fn device_reboot(_state: &AppState) -> (u16, Value) {
     match ubus::call("system", "reboot", Some("{}")) {
         Ok(data) => (200, json!({"ok": true, "data": data})),
         Err(e) => (503, json!({"ok": false, "error": e})),
+    }
+}
+
+/// POST /api/device/shutdown — 通过固件关机。
+pub fn device_shutdown(_state: &AppState) -> (u16, Value) {
+    match ubus::call(
+        "zwrt_mc.device.manager",
+        "device_poweroff",
+        Some(r#"{"moduleName":"zte-agent"}"#),
+    ) {
+        Ok(data) => (200, json!({"ok": true, "data": data})),
+        Err(e) => (503, json!({"ok": false, "error": e})),
+    }
+}
+
+/// POST /api/system/restart-agent — 1 秒后杀掉自己，由 supervisor 拉起。
+pub fn agent_restart(_state: &AppState) -> (u16, Value) {
+    let script = "sleep 1; kill $(pidof zte-agent) 2>/dev/null; sleep 1; sh /data/local/tmp/start_zte_agent.sh >/dev/null 2>&1 &";
+    match std::process::Command::new("sh")
+        .args(["-c", script])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(_) => (200, json!({"ok": true, "message": "agent 将在约 2 秒后重启"})),
+        Err(e) => (
+            500,
+            json!({"ok": false, "error": format!("启动重启进程失败: {e}")}),
+        ),
     }
 }
 

@@ -305,6 +305,24 @@ pub fn system_top(state: &AppState) -> (u16, Value) {
     (200, json!({"ok": true, "data": result}))
 }
 
+/// POST /api/system/drop-caches — 同步并释放内核 pagecache/dentries/inodes。
+pub fn system_drop_caches() -> (u16, Value) {
+    let before = system::read_meminfo();
+    let _ = std::process::Command::new("sync").status();
+    if let Err(e) = std::fs::write("/proc/sys/vm/drop_caches", b"3\n") {
+        return (500, json!({"ok": false, "error": format!("drop_caches: {e}")}));
+    }
+    let after = system::read_meminfo();
+    let freed_kb = match (&before, &after) {
+        (Some(b), Some(a)) => a.available_kb.saturating_sub(b.available_kb),
+        _ => 0,
+    };
+    (
+        200,
+        json!({"ok": true, "data": {"freed_kb": freed_kb, "memory": after}}),
+    )
+}
+
 /// POST /api/system/kill-bloat — body: {"all": true} or {"pids": [1, 2, 3]}
 pub fn system_kill_bloat(_state: &AppState, body: &[u8]) -> (u16, Value) {
     let parsed: Value = match serde_json::from_slice(body) {

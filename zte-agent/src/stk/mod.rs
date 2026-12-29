@@ -357,6 +357,24 @@ impl Session {
             let _ = req.reply.send(self.snapshot());
             return Ok(());
         }
+        // TERMINAL PROFILE (TS 51.014)：按需宣告终端能力，请求号可由调用方指定
+        // （不同固件版本可能不同，仅接受 STK 邻近范围）。
+        if req.action == "profile" {
+            if !self.pending.is_empty() {
+                let _ = req
+                    .reply
+                    .send(error(409, "SIM 请求正在进行，请刷新会话"));
+                return Ok(());
+            }
+            let id = req.body["id"].as_i64().unwrap_or(68);
+            if !(60..=120).contains(&id) {
+                let _ = req.reply.send(error(400, "id 必须在 STK 请求号范围内"));
+                return Ok(());
+            }
+            self.phase = "profile_sent";
+            self.reason = format!("已发送终端能力配置，请求号 {id}");
+            return self.send(id as i32, &[0xFFu8; 40], Some(req.reply), false);
+        }
         if !self.pending.is_empty() || self.phase == "waiting" {
             let _ = req
                 .reply
@@ -652,7 +670,7 @@ fn publish(session: &Option<Session>, last_error: &str, shown: &Mutex<Option<Rep
 
 /// Connect only for an explicit read. Never reconnect and replay a selection after a failure.
 fn dispatch(req: Request, session: &mut Option<Session>, last_error: &mut String, path: &str) {
-    if session.is_none() && req.action == "menu" {
+    if session.is_none() && matches!(req.action, "menu" | "profile") {
         match Session::connect(path) {
             Ok(s) => *session = Some(s),
             Err(e) => *last_error = e,

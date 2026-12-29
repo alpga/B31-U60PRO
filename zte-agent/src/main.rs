@@ -33,6 +33,7 @@ mod network_ext;
 mod oos_policy;
 mod ota;
 mod qrtr_uim;
+mod qmi_nas;
 mod router;
 mod scheduler;
 mod server;
