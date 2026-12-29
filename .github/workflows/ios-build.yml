@@ -8,11 +8,9 @@ name: iOS Build (unsigned)
 # Requires a GitHub repository that contains this checkout; no Apple account is needed for these artifacts.
 
 on:
+  # 只在手动触发时运行：push 时由 ios.yml 构建并上传同名 artifact，
+  # 两个 macOS 任务同时排队会互相挤占并发、拉长等待。
   workflow_dispatch:
-  push:
-    paths:
-      - 'mobile/ios/**'
-      - '.github/workflows/ios-build.yml'
 
 jobs:
   build:
