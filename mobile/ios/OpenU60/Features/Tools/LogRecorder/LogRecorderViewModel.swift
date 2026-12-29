@@ -34,7 +34,6 @@ final class LogRecorderViewModel {
     var durationSecs = 3600
     var intervalSecs = 3
     var downloadedURL: URL?
-    var downloadedKind: LogKind = .signal
 
     private let client: AgentClient
     private let authManager: AuthManager
@@ -66,6 +65,7 @@ final class LogRecorderViewModel {
         guard newKind != kind else { return }
         kind = newKind
         status = [:]
+        downloadedURL = nil
         await refresh()
     }
 
@@ -102,7 +102,6 @@ final class LogRecorderViewModel {
             let url = try await client.downloadFile("/api/logger/\(kind.rawValue)/download")
             let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
             let size = (attributes?[.size] as? NSNumber)?.intValue ?? 0
-            downloadedKind = kind
             downloadedURL = url
             showMessage("已下载 \(ByteFormatter.human(Double(size))) 的 \(kind.title)", isError: false)
         } catch {

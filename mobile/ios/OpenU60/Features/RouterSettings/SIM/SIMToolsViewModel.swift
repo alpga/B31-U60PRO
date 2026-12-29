@@ -44,6 +44,7 @@ final class SIMToolsViewModel {
         }
         isSending = true
         message = nil
+        profileResult = ""
         do {
             let data = try await client.postJSON("/api/stk/profile", body: ["id": id])
             let reason = JSONValue.string(data["reason"])
@@ -69,6 +70,8 @@ final class SIMToolsViewModel {
         }
         isSending = true
         message = nil
+        envelopeStatus = ""
+        envelopeResponse = ""
         do {
             let data = try await client.postJSON("/api/sim/envelope", body: ["data": hex])
             envelopeStatus = JSONValue.string(data["status"])

@@ -161,6 +161,16 @@ final class AgentClient {
     /// The caller shares or reads the returned URL; the file lives in the app's temporary directory.
     func downloadFile(_ path: String) async throws -> URL {
         let request = try makeRequest(method: "GET", path: path, body: nil, authenticated: true)
+        do {
+            return try await downloadFileData(request, path: path)
+        } catch let error as AgentError where error.isUnauthorized {
+            guard let onUnauthorized, await onUnauthorized() else { throw error }
+            let retry = try makeRequest(method: "GET", path: path, body: nil, authenticated: true)
+            return try await downloadFileData(retry, path: path)
+        }
+    }
+
+    private func downloadFileData(_ request: URLRequest, path: String) async throws -> URL {
         let data: Data
         let response: URLResponse
         do {
@@ -172,6 +182,7 @@ final class AgentClient {
         }
         guard let http = response as? HTTPURLResponse else { throw AgentError.serverUnreachable }
         guard (200...299).contains(http.statusCode) else {
+            if http.statusCode == 401 { throw AgentError.unauthorized }
             let message = String(data: data, encoding: .utf8) ?? "HTTP 状态码 \(http.statusCode)"
             throw AgentError.serverError(message)
         }

@@ -19,7 +19,7 @@ struct MaintenanceView: View {
             }
 
             Section {
-                Picker("用途偏好", selection: $viewModel.usage) {
+                Picker("目标用途偏好", selection: $viewModel.usage) {
                     Text("数据优先 (data)").tag("data")
                     Text("语音优先 (voice)").tag("voice")
                 }
@@ -47,7 +47,7 @@ struct MaintenanceView: View {
             } header: {
                 Text("网络偏好")
             } footer: {
-                Text("通过 QMI NAS 设置终端的永久用途偏好。日常保持数据优先可避免 5G-A 退回 5G；语音注册阶段才临时切到语音优先。")
+                Text("通过 QMI NAS 写入终端的永久用途偏好（Agent 仅提供写入接口，此处不读取设备当前值）。日常保持数据优先可避免 5G-A 退回 5G；语音注册阶段才临时切到语音优先。")
             }
 
             Section {
