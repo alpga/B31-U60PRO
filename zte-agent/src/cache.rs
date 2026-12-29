@@ -692,3 +692,78 @@ mod tests {
         );
     }
 }
+
+
+/// 带 TTL 的观测缓存：刷新失败时保留上一次成功样本（信号/连接日志采样用）。
+/// 移植自 U60Pro-OpenUI 的 cache::Observed。
+pub struct Observed<T> {
+    slot: Mutex<Observation<T>>,
+}
+struct Observation<T> {
+    attempted: Option<Instant>,
+    sampled: Option<Instant>,
+    sampled_unix_ms: Option<u128>,
+    value: Option<T>,
+    error: Option<String>,
+}
+#[derive(Clone, serde::Serialize)]
+pub struct Freshness {
+    pub sampled_at_ms: Option<u128>,
+    pub age_ms: Option<u128>,
+    pub ttl_ms: u128,
+    pub stale: bool,
+    pub error: Option<String>,
+}
+pub struct Sample<T> {
+    pub value: Option<T>,
+    pub freshness: Freshness,
+}
+impl<T> Default for Observed<T> {
+    fn default() -> Self {
+        Self {
+            slot: Mutex::new(Observation {
+                attempted: None,
+                sampled: None,
+                sampled_unix_ms: None,
+                value: None,
+                error: None,
+            }),
+        }
+    }
+}
+impl<T: Clone> Observed<T> {
+    pub fn read(&self, ttl: Duration, refresh: impl FnOnce() -> Result<T, String>) -> Sample<T> {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.attempted.is_none_or(|at| at.elapsed() >= ttl) {
+            match refresh() {
+                Ok(value) => {
+                    slot.value = Some(value);
+                    slot.sampled = Some(Instant::now());
+                    slot.sampled_unix_ms = Some(
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis(),
+                    );
+                    slot.error = None;
+                }
+                Err(error) => slot.error = Some(error),
+            }
+            slot.attempted = Some(Instant::now());
+        }
+        let age = slot.sampled.map(|at| at.elapsed());
+        Sample {
+            value: slot.value.clone(),
+            freshness: Freshness {
+                sampled_at_ms: slot.sampled_unix_ms,
+                age_ms: age.map(|d| d.as_millis()),
+                ttl_ms: ttl.as_millis(),
+                stale: slot.error.is_some() || age.is_none_or(|age| age > ttl),
+                error: slot.error.clone(),
+            },
+        }
+    }
+    pub fn invalidate(&self) {
+        self.slot.lock().unwrap_or_else(|e| e.into_inner()).attempted = None;
+    }
+}

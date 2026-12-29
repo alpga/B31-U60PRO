@@ -1,3 +1,5 @@
+mod adblock;
+mod alerts;
 mod at_cmd;
 mod at_terminal;
 mod auth;
@@ -10,9 +12,13 @@ mod cell;
 mod charge_policy;
 mod conn_watchdog;
 mod client_details;
+mod clock;
+mod connection_logger;
+mod csv_utils;
 mod console;
 mod dashboard;
 mod dashboard_extra;
+mod data_plan;
 mod data_usage;
 mod device_ext;
 mod dns_control;
@@ -28,21 +34,26 @@ mod httpd;
 mod key_log;
 mod lan_test;
 mod live_activity;
+mod logging;
 mod modem_ext;
 mod network_ext;
 mod oos_policy;
+mod process;
 mod ota;
 mod qrtr_uim;
 mod qmi_nas;
 mod router;
 mod scheduler;
+mod signal_logger;
 mod server;
 mod sim;
+mod sim_dir;
 mod sim_identity;
 mod sms;
 mod sms_forward;
 mod speedtest;
 mod standby_guard;
+mod storage;
 mod stk;
 mod system;
 mod tailscale;
@@ -51,6 +62,7 @@ mod tls;
 mod ttl;
 mod ubus;
 mod usb;
+mod util;
 // Retired renderer fixtures; production serves only the responsive console.
 #[cfg(test)]
 mod web;
@@ -168,6 +180,9 @@ fn main() {
     state.ttl.start(ttl_wan_rx);
     state.wireguard.start(wireguard_wan_rx);
     state.ota.start();
+    clock::start();
+    state.data_plan.start(Arc::clone(&state));
+    state.adblock.start();
     state.oos_policy.start(
         Box::new(oos_policy::DeviceEffects::new(Arc::clone(&state))),
         busy_check(&state),

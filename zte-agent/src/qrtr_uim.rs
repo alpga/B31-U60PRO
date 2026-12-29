@@ -28,6 +28,7 @@ const QMI_RESPONSE: u8 = 0x02;
 const UIM_SEND_APDU: u16 = 0x003B;
 const UIM_LOGICAL_CHANNEL: u16 = 0x003F;
 const UIM_OPEN_LOGICAL_CHANNEL: u16 = 0x0042;
+const UIM_GET_SLOT_STATUS: u16 = 0x0047;
 const CLOSE_ALLOWANCE: Duration = Duration::from_secs(3);
 
 #[repr(C)]
@@ -341,6 +342,121 @@ impl euicc::Apdu for UimClient {
         resp.get(2..2 + len)
             .map(<[u8]>::to_vec)
             .ok_or(euicc::Error::Transport("APDU 失败：响应被截断".into()))
+    }
+}
+
+/// One physical slot from Get Slot Status (0x0047).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PhysicalSlot {
+    /// None when the modem does not know.
+    pub present: Option<bool>,
+    pub active: bool,
+    pub logical: u8,
+    pub iccid: String,
+    pub euicc: Option<bool>,
+    pub eid: String,
+}
+
+struct Cur<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl<'a> Cur<'a> {
+    fn new(b: &'a [u8]) -> Self {
+        Self { b, i: 0 }
+    }
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let end = self.i.checked_add(n)?;
+        if end > self.b.len() {
+            return None;
+        }
+        let out = &self.b[self.i..end];
+        self.i = end;
+        Some(out)
+    }
+    fn u8(&mut self) -> Option<u8> {
+        Some(self.take(1)?[0])
+    }
+    fn u32(&mut self) -> Option<u32> {
+        let b = self.take(4)?;
+        Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+    fn short(&mut self) -> Option<&'a [u8]> {
+        let n = self.u8()? as usize;
+        self.take(n)
+    }
+}
+
+/// Swapped-nibble BCD as in EF.ICCID, without the F padding.
+pub(crate) fn bcd(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        for nibble in [b & 0x0F, b >> 4] {
+            if nibble <= 9 {
+                out.push((b'0' + nibble) as char);
+            } else if nibble != 0x0F {
+                out.push(
+                    char::from_digit(nibble as u32, 16)
+                        .unwrap_or('?')
+                        .to_ascii_uppercase(),
+                );
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn hex_upper(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02X}")).collect()
+}
+
+fn parse_slots(tlvs: &[(u8, Vec<u8>)]) -> Option<Vec<PhysicalSlot>> {
+    let mut r = Cur::new(field(tlvs, 0x10)?);
+    let mut slots = Vec::new();
+    for _ in 0..r.u8()? {
+        let card = r.u32()?;
+        let state = r.u32()?;
+        let logical = r.u8()?;
+        let iccid = bcd(r.short()?);
+        slots.push(PhysicalSlot {
+            present: match card {
+                1 => Some(false),
+                2 => Some(true),
+                _ => None,
+            },
+            active: state == 1,
+            logical,
+            iccid,
+            euicc: None,
+            eid: String::new(),
+        });
+    }
+    if let Some(info) = field(tlvs, 0x11) {
+        let mut r = Cur::new(info);
+        let count = r.u8()? as usize;
+        for slot in slots.iter_mut().take(count) {
+            let _protocol = r.u32()?;
+            let _apps = r.u8()?;
+            let _atr = r.short()?;
+            slot.euicc = Some(r.u8()? != 0);
+        }
+    }
+    if let Some(eids) = field(tlvs, 0x12) {
+        let mut r = Cur::new(eids);
+        let count = r.u8()? as usize;
+        for slot in slots.iter_mut().take(count) {
+            slot.eid = hex_upper(r.short()?);
+        }
+    }
+    Some(slots)
+}
+
+impl UimClient {
+    /// Get Slot Status (0x0047): 每个物理槽位、活动逻辑槽、eUICC 标志与 EID。
+    pub fn slot_status(&mut self) -> Result<Vec<PhysicalSlot>, String> {
+        let out = self.request(UIM_GET_SLOT_STATUS, &[])?;
+        parse_slots(&out).ok_or_else(|| "槽位状态响应格式异常".into())
     }
 }
 

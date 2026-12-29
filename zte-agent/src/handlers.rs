@@ -46,6 +46,15 @@ pub struct AppState {
     pub hub: Arc<crate::events::Hub>,
     /// LAN HTTPS with the router's own CA (see tls/); nothing until `start` or Turn On.
     pub tls: Arc<crate::tls::Tls>,
+    /// 广告拦截（dnsmasq 列表 + 统计，见 adblock.rs）。
+    pub adblock: Arc<crate::adblock::AdBlock>,
+    /// 月度流量套餐与阈值告警（见 data_plan.rs）。
+    pub data_plan: Arc<crate::data_plan::DataPlan>,
+    /// 信号/连接 CSV 日志会话（见 logging.rs）。
+    pub signal_logger: Arc<crate::signal_logger::SignalLogger>,
+    pub connection_logger: Arc<crate::connection_logger::ConnectionLogger>,
+    /// 最近一次 nwinfo_get_netinfo 采样（日志采样用）。
+    pub radio: Arc<cache::Observed<Value>>,
 }
 
 impl AppState {
@@ -81,8 +90,22 @@ impl AppState {
             ussd_prompt_at: std::sync::atomic::AtomicU64::new(0),
             sim_identity: Arc::new(crate::sim_identity::SimIdentity::new()),
             hub: Arc::new(crate::events::Hub::new(Arc::new(crate::boottime::BootClock))),
+            adblock: crate::adblock::AdBlock::new(),
+            data_plan: Arc::new(crate::data_plan::DataPlan::new()),
+            signal_logger: Arc::new(crate::signal_logger::SignalLogger::new()),
+            connection_logger: Arc::new(crate::connection_logger::ConnectionLogger::new()),
+            radio: Arc::new(cache::Observed::default()),
         }
     }
+}
+
+const SIGNAL_TTL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// 读取一次无线信息（带 1 秒 TTL 的观测缓存），供 CSV 日志采样。
+pub fn read_radio(source: &cache::Observed<Value>) -> cache::Sample<Value> {
+    source.read(SIGNAL_TTL, || {
+        ubus::call("zte_nwinfo_api", "nwinfo_get_netinfo", Some("{}"))
+    })
 }
 
 /// POST /api/auth/login — body: {"password": "..."}. `peer` is the socket

@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
+use crate::alerts;
 use crate::at_terminal;
+use crate::clock;
+use crate::connection_logger;
 use crate::auth::{AuthState, Kind, PeerKey, SessionId};
 use crate::cell;
 use crate::conn_watchdog;
@@ -20,6 +23,8 @@ use crate::oos_policy;
 use crate::ota;
 use crate::router;
 use crate::sim;
+use crate::signal_logger;
+use crate::sim_dir;
 use crate::sms;
 use crate::sms_forward;
 use crate::speedtest;
@@ -218,6 +223,7 @@ pub fn lane(method: Method, path: &str) -> Lane {
         (Put | Post, p) if p.starts_with("/api/vpn/wireguard") => true,
         (_, p) if p.starts_with("/api/ussd/") || p.starts_with("/api/stk/") => true,
         (Post, p) if p.starts_with("/api/sim/") || p.starts_with("/api/cell/") => true,
+        (Get, "/api/sim/ef-dir" | "/api/sim/slots") => true,
         (_, p) if p.starts_with("/api/dns/") => true,
         (_, p) if p.starts_with("/api/update/") && p != "/api/update/status" => true,
         (
@@ -228,6 +234,8 @@ pub fn lane(method: Method, path: &str) -> Lane {
             | "/api/modem/usage"
             | "/api/device/shutdown"
             | "/api/system/restart-agent"
+            | "/api/adblock/update"
+            | "/api/system/time"
             | "/api/modem/scan"
             | "/api/modem/register"
             | "/api/sms/forward/test"
@@ -322,6 +330,35 @@ fn route_inner(method: &Method, path: &str, state: &AppState, body: &[u8]) -> (u
         (&Method::Post, "/api/system/kill-bloat") => handlers::system_kill_bloat(state, body),
         (&Method::Post, "/api/system/drop-caches") => handlers::system_drop_caches(),
         (&Method::Post, "/api/system/restart-agent") => device_ext::agent_restart(state),
+        // 系统时间/时区（移植自 OpenUI clock.rs）
+        (&Method::Get, "/api/system/time") => clock::get(),
+        (&Method::Put, "/api/system/time") => clock::set(body),
+        (&Method::Get, "/api/system/timezones") => clock::zone_list(),
+        // 通知队列（alerts.rs）
+        (&Method::Get, "/api/alerts") => alerts::list(false),
+        (&Method::Get, "/api/alerts/unacked") => alerts::list(true),
+        (&Method::Post, "/api/alerts/ack") => alerts::ack(body),
+        (&Method::Delete, "/api/alerts") => alerts::clear_acked(),
+        // 广告拦截（adblock.rs）
+        (&Method::Get, "/api/adblock/status") => state.adblock.status(),
+        (&Method::Put, "/api/adblock/config") => state.adblock.config_set(body),
+        (&Method::Post, "/api/adblock/pause") => state.adblock.pause(body),
+        (&Method::Post, "/api/adblock/resume") => state.adblock.resume(),
+        (&Method::Post, "/api/adblock/update") => state.adblock.update(),
+        // 流量套餐（data_plan.rs）
+        (&Method::Get, "/api/data-plan") => state.data_plan.get(),
+        (&Method::Put, "/api/data-plan") => state.data_plan.set(body),
+        // 信号/连接 CSV 日志（signal_logger.rs / connection_logger.rs）
+        (&Method::Post, "/api/logger/signal/start") => signal_logger::start_logging(state, body),
+        (&Method::Post, "/api/logger/signal/stop") => signal_logger::stop_logging(state),
+        (&Method::Get, "/api/logger/signal/status") => signal_logger::status(state),
+        (&Method::Post, "/api/logger/connection/start") => connection_logger::start_logging(state, body),
+        (&Method::Post, "/api/logger/connection/stop") => connection_logger::stop_logging(state),
+        (&Method::Get, "/api/logger/connection/status") => connection_logger::status(state),
+        // TTL 伪装（iptables mangle，见 ttl_status/ttl_set/ttl_clear）
+        (&Method::Get, "/api/ttl/status") => ttl_status(),
+        (&Method::Put, "/api/ttl/set") => ttl_set(body),
+        (&Method::Delete, "/api/ttl/clear") => ttl_clear(),
         // WiFi
         (&Method::Get, "/api/wifi/status") => wifi::wifi_status(state),
         (&Method::Put, "/api/wifi/settings") => wifi::wifi_set(state, body),
@@ -376,6 +413,9 @@ fn route_inner(method: &Method, path: &str, state: &AppState, body: &[u8]) -> (u
         (&Method::Post, "/api/sim/pin/mode") => sim::sim_pin_mode(state, body),
         (&Method::Post, "/api/sim/unlock") => sim::sim_unlock(state, body),
         (&Method::Get, "/api/sim/lock-trials") => sim::sim_lock_trials(state),
+        (&Method::Get, "/api/sim/slots") => sim_dir::sim_slots(state),
+        (&Method::Get, "/api/sim/ef-dir") => sim_dir::sim_ef_dir(state),
+        (&Method::Post, "/api/sim/envelope") => sim_dir::sim_envelope(state, body),
         // Cell
         (&Method::Post, "/api/cell/lock/nr") => cell::cell_lock_nr(state, body),
         (&Method::Post, "/api/cell/lock/lte") => cell::cell_lock_lte(state, body),
@@ -787,4 +827,102 @@ mod tests {
         assert_eq!(lane(Method::Post, "/api/update/download"), Lane::Slow);
         assert_eq!(lane(Method::Get, "/api/update/status"), Lane::General);
     }
+}
+
+
+/// GET /api/ttl/status — 读取 iptables mangle 里的 TTL/HL 规则（移植自 OpenUI）。
+pub fn ttl_status() -> (u16, Value) {
+    use crate::process::BoundedCommand;
+    let ipv4 = std::process::Command::new("iptables")
+        .args(["-t", "mangle", "-L", "PREROUTING", "-n"])
+        .bounded_output();
+    let ipv6 = std::process::Command::new("ip6tables")
+        .args(["-t", "mangle", "-L", "PREROUTING", "-n"])
+        .bounded_output();
+    let mut active = false;
+    let mut ttl_value: u32 = 0;
+    if let Ok(out) = &ipv4 {
+        let s = String::from_utf8_lossy(&out.stdout);
+        for line in s.lines() {
+            if line.contains("TTL set to") {
+                active = true;
+                if let Some(v) = line.rsplit("TTL set to ").next() {
+                    ttl_value = v.trim().parse().unwrap_or(0);
+                }
+                break;
+            }
+        }
+    }
+    let mut hl_active = false;
+    if let Ok(out) = &ipv6 {
+        let s = String::from_utf8_lossy(&out.stdout);
+        for line in s.lines() {
+            if line.contains("HL set to") {
+                hl_active = true;
+                if ttl_value == 0 {
+                    if let Some(v) = line.rsplit("HL set to ").next() {
+                        ttl_value = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                break;
+            }
+        }
+    }
+    (
+        200,
+        json!({"ok": true, "data": {
+            "active": active,
+            "ipv6_active": hl_active,
+            "ttl_value": ttl_value,
+        }}),
+    )
+}
+
+/// PUT /api/ttl/set — body: {"ttl": 1-255}。
+pub fn ttl_set(body: &[u8]) -> (u16, Value) {
+    use crate::process::BoundedCommand;
+    let val: Value = match serde_json::from_slice(body) {
+        Ok(v) => v,
+        Err(_) => return (400, json!({"ok": false, "error": "无效的 JSON"})),
+    };
+    let ttl = match val.get("ttl").and_then(|v| v.as_u64()) {
+        Some(v) if (1..=255).contains(&v) => v as u32,
+        _ => return (400, json!({"ok": false, "error": "ttl 必须为 1-255"})),
+    };
+    let _ = std::process::Command::new("sh").args(["-c",
+        "iptables -t mangle -S PREROUTING 2>/dev/null | grep 'TTL --ttl-set' | while read -r rule; do iptables -t mangle $(echo \"$rule\" | sed 's/-A/-D/'); done"
+    ]).bounded_output();
+    let _ = std::process::Command::new("sh").args(["-c",
+        "ip6tables -t mangle -S PREROUTING 2>/dev/null | grep 'HL --hl-set' | while read -r rule; do ip6tables -t mangle $(echo \"$rule\" | sed 's/-A/-D/'); done"
+    ]).bounded_output();
+    let r4 = std::process::Command::new("iptables")
+        .args(["-t", "mangle", "-A", "PREROUTING", "-i", "br-lan", "-j", "TTL", "--ttl-set", &ttl.to_string()])
+        .bounded_output();
+    let r6 = std::process::Command::new("ip6tables")
+        .args(["-t", "mangle", "-A", "PREROUTING", "-i", "br-lan", "-j", "HL", "--hl-set", &ttl.to_string()])
+        .bounded_output();
+    let ok4 = r4.map(|o| o.status.success()).unwrap_or(false);
+    let ok6 = r6.map(|o| o.status.success()).unwrap_or(false);
+    let script = format!(
+        "#!/bin/sh\niptables  -t mangle -C PREROUTING -i br-lan -j TTL --ttl-set {ttl} 2>/dev/null ||   iptables  -t mangle -A PREROUTING -i br-lan -j TTL --ttl-set {ttl}\nip6tables -t mangle -C PREROUTING -i br-lan -j HL  --hl-set  {ttl} 2>/dev/null ||   ip6tables -t mangle -A PREROUTING -i br-lan -j HL  --hl-set  {ttl}\n"
+    );
+    let _ = std::fs::write("/data/local/tmp/start_ttl.sh", script);
+    if ok4 || ok6 {
+        (200, json!({"ok": true, "data": {"ttl": ttl, "ipv4": ok4, "ipv6": ok6}}))
+    } else {
+        (500, json!({"ok": false, "error": format!("ipv4={ok4} ipv6={ok6}")}))
+    }
+}
+
+/// DELETE /api/ttl/clear — 清除 TTL/HL 规则。
+pub fn ttl_clear() -> (u16, Value) {
+    use crate::process::BoundedCommand;
+    let _ = std::process::Command::new("sh").args(["-c",
+        "iptables -t mangle -S PREROUTING 2>/dev/null | grep 'TTL --ttl-set' | while read -r rule; do iptables -t mangle $(echo \"$rule\" | sed 's/-A/-D/'); done"
+    ]).bounded_output();
+    let _ = std::process::Command::new("sh").args(["-c",
+        "ip6tables -t mangle -S PREROUTING 2>/dev/null | grep 'HL --hl-set' | while read -r rule; do ip6tables -t mangle $(echo \"$rule\" | sed 's/-A/-D/'); done"
+    ]).bounded_output();
+    let _ = std::fs::write("/data/local/tmp/start_ttl.sh", "#!/bin/sh\n# TTL disabled\n");
+    (200, json!({"ok": true}))
 }
