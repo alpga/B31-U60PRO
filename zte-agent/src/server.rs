@@ -33,6 +33,7 @@ use crate::telephony;
 use crate::ttl;
 use crate::usb;
 use crate::wifi;
+use crate::wifi_uplink;
 
 /// HTTP method as `route()` sees it, independent of the listener's types.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -236,6 +237,7 @@ pub fn lane(method: Method, path: &str) -> Lane {
             | "/api/system/restart-agent"
             | "/api/adblock/update"
             | "/api/system/time"
+            | "/api/wifi/uplink/scan"
             | "/api/modem/scan"
             | "/api/modem/register"
             | "/api/sms/forward/test"
@@ -363,6 +365,10 @@ fn route_inner(method: &Method, path: &str, state: &AppState, body: &[u8]) -> (u
         (&Method::Get, "/api/wifi/status") => wifi::wifi_status(state),
         (&Method::Put, "/api/wifi/settings") => wifi::wifi_set(state, body),
         (&Method::Get, "/api/wifi/guest") => wifi::guest_status(state),
+        (&Method::Get, "/api/wifi/uplink") => wifi_uplink::get(),
+        (&Method::Put, "/api/wifi/uplink") => wifi_uplink::update(body),
+        (&Method::Post, "/api/wifi/uplink/scan") => wifi_uplink::scan(),
+        (&Method::Post, "/api/wifi/uplink/login") => wifi_uplink::login(body),
         (&Method::Put, "/api/wifi/guest") => wifi::guest_set(state, body),
         // Modem
         (&Method::Get, "/api/data-usage") => data_usage::get(state),

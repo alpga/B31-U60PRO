@@ -23,6 +23,7 @@ mod data_usage;
 mod device_ext;
 mod dns_control;
 pub mod doh;
+mod egress;
 mod esim;
 mod esim_download;
 mod esim_native;
@@ -71,6 +72,7 @@ mod calendar;
 #[path = "web/qr_decode.rs"]
 mod qr_decode;
 mod wifi;
+mod wifi_uplink;
 mod wifi_watchdog;
 mod wireguard;
 
@@ -180,6 +182,7 @@ fn main() {
     state.ttl.start(ttl_wan_rx);
     state.wireguard.start(wireguard_wan_rx);
     state.ota.start();
+    wifi_uplink::start();
     clock::start();
     state.data_plan.start(Arc::clone(&state));
     state.adblock.start();
