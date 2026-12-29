@@ -50,7 +50,7 @@ struct MaintenanceView: View {
                 Text("通过 QMI NAS 设置终端的永久用途偏好。日常保持数据优先可避免 5G-A 退回 5G；语音注册阶段才临时切到语音优先。")
             }
 
-            Section("系统维护") {
+            Section {
                 Button {
                     Task { await viewModel.dropCaches() }
                 } label: {
@@ -72,17 +72,21 @@ struct MaintenanceView: View {
                     Label("重启 Agent", systemImage: "arrow.clockwise")
                 }
                 .disabled(viewModel.isBusy)
+            } header: {
+                Text("系统维护")
             } footer: {
                 Text("清理缓存会执行 sync 并丢弃内核页缓存；重启 Agent 约 2 秒后恢复服务。")
             }
 
-            Section("危险操作") {
+            Section {
                 Button(role: .destructive) {
                     viewModel.showShutdownConfirm = true
                 } label: {
                     Label("关闭设备电源", systemImage: "power")
                 }
                 .disabled(viewModel.isBusy)
+            } header: {
+                Text("危险操作")
             } footer: {
                 Text("关机后需要手动按电源键开机。")
             }
