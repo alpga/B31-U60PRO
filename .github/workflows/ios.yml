@@ -41,6 +41,7 @@ jobs:
       - name: Build (unsigned)
         working-directory: mobile/ios/OpenU60
         run: |
+          set +e
           set -uo pipefail
           xcodebuild \
             -project OpenU60.xcodeproj \
@@ -55,6 +56,12 @@ jobs:
             build 2>&1 | tee build-device.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
+            {
+              echo '### xcodebuild errors'
+              echo '```'
+              grep -E "error:|BUILD FAILED|fatal" build-device.log | head -80
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
             grep -E "error:" build-device.log | head -60 | while IFS= read -r line; do
               echo "::error title=Swift build::${line}"
             done
