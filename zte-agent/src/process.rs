@@ -11,7 +11,9 @@ pub trait BoundedCommand {
 
 impl BoundedCommand for Command {
     fn bounded_output(&mut self) -> std::io::Result<Output> {
-        self.output()
+        // Same guard as OpenUI's process_runner::output: a stuck iptables or
+        // init.d script must never hold a gate permit forever.
+        output(self, None, Duration::from_secs(15), 64 * 1024)
     }
 }
 

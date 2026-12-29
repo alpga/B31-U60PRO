@@ -21,8 +21,8 @@
 //!
 //! GET/PUT /api/system/time, GET /api/system/timezones.
 
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -159,31 +159,38 @@ fn save(settings: &Settings) {
     }
 }
 
-/// The zone table: built-in entries plus whatever `tzdata.lua` adds.
-fn zones() -> Vec<(String, String)> {
-    let mut table: Vec<(String, String)> = BUILTIN_ZONES
-        .iter()
-        .map(|(name, rule)| (name.to_string(), rule.to_string()))
-        .collect();
-    let text = std::fs::read_to_string(TZDATA).unwrap_or_default();
-    for line in text.lines() {
-        // Format: { 'Asia/Shanghai', 'CST-8' },
-        let mut parts = line.split('\'');
-        parts.next();
-        let Some(name) = parts.next() else { continue };
-        parts.next();
-        let Some(rule) = parts.next() else { continue };
-        let name = name.trim().replace(' ', "_");
-        let rule = rule.trim();
-        if name.is_empty() || rule.is_empty() {
-            continue;
+/// The zone table: built-in entries plus whatever `tzdata.lua` adds. Parsed once
+/// at first use — `zone_list()` and `zone_offset()` can be called many times per
+/// minute, and re-reading + de-duplicating the Lua table on every call was O(n²)
+/// file IO.
+fn zones() -> &'static [(String, String)] {
+    static ZONES: OnceLock<Vec<(String, String)>> = OnceLock::new();
+    ZONES.get_or_init(|| {
+        let mut table: Vec<(String, String)> = BUILTIN_ZONES
+            .iter()
+            .map(|(name, rule)| (name.to_string(), rule.to_string()))
+            .collect();
+        let mut seen: HashSet<String> = table.iter().map(|(name, _)| name.clone()).collect();
+        let text = std::fs::read_to_string(TZDATA).unwrap_or_default();
+        for line in text.lines() {
+            // Format: { 'Asia/Shanghai', 'CST-8' },
+            let mut parts = line.split('\'');
+            parts.next();
+            let Some(name) = parts.next() else { continue };
+            parts.next();
+            let Some(rule) = parts.next() else { continue };
+            let name = name.trim().replace(' ', "_");
+            let rule = rule.trim();
+            if name.is_empty() || rule.is_empty() {
+                continue;
+            }
+            if seen.insert(name.clone()) {
+                table.push((name, rule.to_string()));
+            }
         }
-        if !table.iter().any(|(known, _)| known == &name) {
-            table.push((name, rule.to_string()));
-        }
-    }
-    table.sort_by(|a, b| a.0.cmp(&b.0));
-    table
+        table.sort_by(|a, b| a.0.cmp(&b.0));
+        table
+    })
 }
 
 /// rule → (unix minute, offset): `date` evaluates DST rules; asked at most once
@@ -255,8 +262,8 @@ pub fn zone_offset(zone: &str) -> Option<i32> {
     if let Some(minutes) = parse_fixed(zone) {
         return Some(minutes);
     }
-    let rule = zones().into_iter().find(|(name, _)| name == zone)?.1;
-    rule_offset(&rule)
+    let rule = zones().iter().find(|(name, _)| name == zone)?.1.as_str();
+    rule_offset(rule)
 }
 
 fn known_zone(zone: &str) -> bool {
@@ -434,11 +441,22 @@ pub fn get() -> (u16, Value) {
     (200, json!({"ok": true, "data": status()}))
 }
 
-/// GET /api/system/timezones
+/// GET /api/system/timezones — evaluate each distinct POSIX TZ rule once instead
+/// of forking `date` once per IANA alias (hundreds of zones share a few rules).
 pub fn zone_list() -> (u16, Value) {
+    let mut by_rule: HashMap<&str, Option<i32>> = HashMap::new();
     let list: Vec<Value> = zones()
         .iter()
-        .map(|(name, _)| json!({"name": name, "offset_minutes": zone_offset(name)}))
+        .map(|(name, rule)| {
+            let offset = if let Some(minutes) = parse_fixed(name) {
+                Some(minutes)
+            } else {
+                *by_rule
+                    .entry(rule.as_str())
+                    .or_insert_with(|| rule_offset(rule))
+            };
+            json!({"name": name, "offset_minutes": offset})
+        })
         .collect();
     (200, json!({"ok": true, "data": {"zones": list}}))
 }

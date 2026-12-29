@@ -356,12 +356,15 @@ impl AdBlock {
         else {
             return;
         };
-        let mut text = String::new();
-        if file.read_to_string(&mut text).is_err() || text.is_empty() {
+        // Read raw bytes (non-UTF-8 lines from the firmware must not abort the
+        // read and leave the log growing forever), then truncate in one step.
+        let mut bytes = Vec::new();
+        if file.read_to_end(&mut bytes).is_err() || bytes.is_empty() {
             return;
         }
         let _ = file.set_len(0);
         let _ = file.seek(SeekFrom::Start(0));
+        let text = String::from_utf8_lossy(&bytes);
 
         let hour_start = now() / 3600 * 3600;
         let mut hours = self.hours.safe_lock();

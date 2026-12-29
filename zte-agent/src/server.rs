@@ -261,6 +261,18 @@ pub fn lane(method: Method, path: &str) -> Lane {
             | "/api/doh/disable",
         ) => true,
         (Get, "/api/speedtest/servers") => true,
+        // Ported module routes that fork ubus/iptables, restart dnsmasq, or
+        // parse a large zone table: keep them off the General lane.
+        (
+            Get,
+            "/api/system/time"
+                | "/api/system/timezones"
+                | "/api/adblock/status"
+                | "/api/data-plan",
+        ) => true,
+        (Put, "/api/adblock/config" | "/api/data-plan" | "/api/ttl/set") => true,
+        (Post, "/api/adblock/pause" | "/api/adblock/resume") => true,
+        (Delete, "/api/ttl/clear") => true,
         _ => false,
     };
     if slow {

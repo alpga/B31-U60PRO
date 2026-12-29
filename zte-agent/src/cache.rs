@@ -705,6 +705,7 @@ struct Observation<T> {
     sampled_unix_ms: Option<u128>,
     value: Option<T>,
     error: Option<String>,
+    generation: u64,
 }
 #[derive(Clone, serde::Serialize)]
 pub struct Freshness {
@@ -727,30 +728,46 @@ impl<T> Default for Observed<T> {
                 sampled_unix_ms: None,
                 value: None,
                 error: None,
+                generation: 0,
             }),
         }
     }
 }
 impl<T: Clone> Observed<T> {
     pub fn read(&self, ttl: Duration, refresh: impl FnOnce() -> Result<T, String>) -> Sample<T> {
-        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.attempted.is_none_or(|at| at.elapsed() >= ttl) {
-            match refresh() {
-                Ok(value) => {
-                    slot.value = Some(value);
-                    slot.sampled = Some(Instant::now());
-                    slot.sampled_unix_ms = Some(
-                        std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_millis(),
-                    );
-                    slot.error = None;
+        let (stale, generation) = {
+            let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                slot.attempted.is_none_or(|at| at.elapsed() >= ttl),
+                slot.generation,
+            )
+        };
+        if stale {
+            // The ubus fork runs outside the lock: concurrent readers of this
+            // observation do not queue behind a slow sample. If another refresh
+            // or an invalidate moved the generation while we were refreshing,
+            // discard this result rather than publishing stale data.
+            let result = refresh();
+            let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.generation == generation {
+                match result {
+                    Ok(value) => {
+                        slot.value = Some(value);
+                        slot.sampled = Some(Instant::now());
+                        slot.sampled_unix_ms = Some(
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_millis(),
+                        );
+                        slot.error = None;
+                    }
+                    Err(error) => slot.error = Some(error),
                 }
-                Err(error) => slot.error = Some(error),
+                slot.attempted = Some(Instant::now());
             }
-            slot.attempted = Some(Instant::now());
         }
+        let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         let age = slot.sampled.map(|at| at.elapsed());
         Sample {
             value: slot.value.clone(),
@@ -764,6 +781,8 @@ impl<T: Clone> Observed<T> {
         }
     }
     pub fn invalidate(&self) {
-        self.slot.lock().unwrap_or_else(|e| e.into_inner()).attempted = None;
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        slot.attempted = None;
+        slot.generation = slot.generation.wrapping_add(1);
     }
 }

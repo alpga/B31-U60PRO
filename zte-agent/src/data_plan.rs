@@ -63,6 +63,9 @@ struct Ledger {
     last_day: u64,
     #[serde(default)]
     day_alerted: bool,
+    /// Set only when the ledger actually changes; avoids a 5-minute fsync loop.
+    #[serde(skip, default)]
+    dirty: bool,
 }
 
 pub struct DataPlan {
@@ -196,12 +199,20 @@ impl DataPlan {
         // A counter that went down means the firmware started a new cycle (or day).
         if month + MB < ledger.last_month {
             ledger.alerted.clear();
+            ledger.dirty = true;
         }
         if day + MB < ledger.last_day {
             ledger.day_alerted = false;
+            ledger.dirty = true;
         }
-        ledger.last_month = month;
-        ledger.last_day = day;
+        if ledger.last_month != month {
+            ledger.last_month = month;
+            ledger.dirty = true;
+        }
+        if ledger.last_day != day {
+            ledger.last_day = day;
+            ledger.dirty = true;
+        }
 
         if plan.enabled && plan.quota_bytes > 0 {
             let percent = (month.saturating_mul(100) / plan.quota_bytes).min(999) as u8;
@@ -220,6 +231,7 @@ impl DataPlan {
                 for threshold in thresholds.iter().copied().filter(|q| *q <= top) {
                     if !ledger.alerted.contains(&threshold) {
                         ledger.alerted.push(threshold);
+                        ledger.dirty = true;
                     }
                 }
                 let quota = human(plan.quota_bytes);
@@ -241,7 +253,10 @@ impl DataPlan {
             }
         }
 
-        persist(&ledger);
+        if ledger.dirty {
+            ledger.dirty = false;
+            persist(&ledger);
+        }
         drop(ledger);
 
         if let Some((code, body, args)) = pending {
@@ -362,8 +377,12 @@ impl DataPlan {
             let mut ledger = self.ledger.safe_lock();
             if stored.quota_bytes != quota_bytes || stored.alert_percent != alert_percent {
                 ledger.alerted.clear();
+                ledger.dirty = true;
             }
-            persist(&ledger);
+            if ledger.dirty {
+                ledger.dirty = false;
+                persist(&ledger);
+            }
         }
         self.get()
     }

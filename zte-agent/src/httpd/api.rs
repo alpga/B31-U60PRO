@@ -167,6 +167,8 @@ fn log_download(path: &'static str, filename: &'static str) -> Response {
     use std::io::Read;
     match crate::logging::open_download(path) {
         Ok((file, len)) => {
+            // Each chunk is read on the blocking pool so an 8 MiB CSV download
+            // never stalls the current-thread tokio runtime.
             let body = Body::from_stream(futures_util::stream::unfold(
                 (file, len),
                 move |(mut file, left)| async move {
@@ -174,21 +176,31 @@ fn log_download(path: &'static str, filename: &'static str) -> Response {
                         return None;
                     }
                     let want = left.min(64 * 1024) as usize;
-                    let mut buf = vec![0u8; want];
-                    let mut got = 0usize;
-                    while got < want {
-                        match file.read(&mut buf[got..]) {
-                            Ok(0) => break,
-                            Ok(n) => got += n,
-                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                            Err(_) => break,
+                    let read = tokio::task::spawn_blocking(move || {
+                        let mut buf = vec![0u8; want];
+                        let mut got = 0usize;
+                        while got < want {
+                            match file.read(&mut buf[got..]) {
+                                Ok(0) => break,
+                                Ok(n) => got += n,
+                                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                                Err(_) => break,
+                            }
                         }
-                    }
-                    if got == 0 {
+                        buf.truncate(got);
+                        (buf, file)
+                    })
+                    .await
+                    .ok()?;
+                    let (buf, file) = read;
+                    if buf.is_empty() {
                         return None;
                     }
-                    buf.truncate(got);
-                    Some((Ok::<_, std::io::Error>(axum::body::Bytes::from(buf)), (file, left - got as u64)))
+                    let got = buf.len() as u64;
+                    Some((
+                        Ok::<_, std::io::Error>(axum::body::Bytes::from(buf)),
+                        (file, left - got),
+                    ))
                 },
             ));
             let mut resp = Response::new(body);

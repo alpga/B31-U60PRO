@@ -47,6 +47,9 @@ struct Store {
     seq: u64,
     #[serde(default)]
     items: Vec<Alert>,
+    /// Set only by mutating operations; reads never touch the data partition.
+    #[serde(skip, default)]
+    dirty: bool,
 }
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
@@ -58,21 +61,30 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
+fn load_store() -> Store {
+    std::fs::read(ALERTS_FILE)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Store>(&bytes).ok())
+        .unwrap_or_default()
+}
+
 fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> R {
     let mut guard = STORE.safe_lock();
-    if guard.is_none() {
-        let loaded = std::fs::read(ALERTS_FILE)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Store>(&bytes).ok())
-            .unwrap_or_default();
-        *guard = Some(loaded);
-    }
-    let store = guard.as_mut().expect("store initialised above");
+    let store = guard.get_or_insert_with(load_store);
     let result = f(store);
-    if let Ok(bytes) = serde_json::to_vec(store) {
-        let _ = atomic_write(std::path::Path::new(ALERTS_FILE), &bytes);
+    if store.dirty {
+        store.dirty = false;
+        if let Ok(bytes) = serde_json::to_vec(&*store) {
+            let _ = atomic_write(std::path::Path::new(ALERTS_FILE), &bytes);
+        }
     }
     result
+}
+
+fn read_store<R>(f: impl FnOnce(&Store) -> R) -> R {
+    let mut guard = STORE.safe_lock();
+    let store = guard.get_or_insert_with(load_store);
+    f(store)
 }
 
 /// Record one notification. Repeating the same `code` while the previous entry
@@ -117,6 +129,7 @@ pub fn push(level: &str, code: &str, title: &str, body: &str, args: Value) {
                 store.items.drain(0..drop);
             }
         }
+        store.dirty = true;
     });
 }
 
@@ -124,8 +137,9 @@ pub fn push(level: &str, code: &str, title: &str, body: &str, args: Value) {
 pub fn clear(code: &str) {
     with_store(|store| {
         for item in store.items.iter_mut() {
-            if item.code == code {
+            if item.code == code && !item.acked {
                 item.acked = true;
+                store.dirty = true;
             }
         }
     });
@@ -133,7 +147,7 @@ pub fn clear(code: &str) {
 
 /// GET /api/alerts — newest first. `?unacked=1` returns only unread entries.
 pub fn list(unacked_only: bool) -> (u16, Value) {
-    let (items, unacked) = with_store(|store| {
+    let (items, unacked) = read_store(|store| {
         let unacked = store.items.iter().filter(|item| !item.acked).count();
         let mut items: Vec<Alert> = store
             .items
@@ -175,8 +189,9 @@ pub fn ack(body: &[u8]) -> (u16, Value) {
                 Some(list) => list.contains(&item.id),
                 None => true,
             };
-            if hit {
+            if hit && !item.acked {
                 item.acked = true;
+                store.dirty = true;
             }
         }
         store.items.iter().filter(|item| !item.acked).count()
@@ -187,7 +202,9 @@ pub fn ack(body: &[u8]) -> (u16, Value) {
 /// DELETE /api/alerts — drop acknowledged entries.
 pub fn clear_acked() -> (u16, Value) {
     let kept = with_store(|store| {
+        let before = store.items.len();
         store.items.retain(|item| !item.acked);
+        store.dirty = store.items.len() != before;
         store.items.len()
     });
     (200, json!({"ok": true, "data": {"kept": kept}}))
