@@ -19,6 +19,8 @@ struct ToolsListView: View {
         case clients
         case config
         case ttlSettings
+        case logRecorder
+        case maintenance
         case enableSSH
         case deviceExplorer
     }
@@ -73,11 +75,21 @@ struct ToolsListView: View {
                     }
                 }
 
-                Section("需要 Shell 访问") {
+                Section("系统") {
                     NavigationLink(value: Route.ttlSettings) {
                         Label("TTL 设置", systemImage: "number")
                     }
 
+                    NavigationLink(value: Route.logRecorder) {
+                        Label("日志记录", systemImage: "record.circle")
+                    }
+
+                    NavigationLink(value: Route.maintenance) {
+                        Label("系统维护", systemImage: "wrench.adjustable")
+                    }
+                }
+
+                Section("需要 Shell 访问") {
                     NavigationLink(value: Route.enableSSH) {
                         Label("启用 SSH", systemImage: "terminal")
                     }
@@ -140,7 +152,17 @@ struct ToolsListView: View {
         case .config:
             ConfigToolView()
         case .ttlSettings:
-            PlaceholderView(title: "TTL 设置", icon: "number", description: "通过 iptables 设置 TTL 覆盖，需要 Shell 访问。")
+            PushedModelHost(TTLSettingsViewModel(client: client, authManager: authManager)) {
+                TTLSettingsView(viewModel: $0)
+            }
+        case .logRecorder:
+            PushedModelHost(LogRecorderViewModel(client: client, authManager: authManager)) {
+                LogRecorderView(viewModel: $0)
+            }
+        case .maintenance:
+            PushedModelHost(MaintenanceViewModel(client: client, authManager: authManager)) {
+                MaintenanceView(viewModel: $0)
+            }
         case .enableSSH:
             PlaceholderView(title: "启用 SSH", icon: "terminal", description: "安装并启动 dropbear SSH 服务器，需要 ADB USB 连接。")
         case .deviceExplorer:

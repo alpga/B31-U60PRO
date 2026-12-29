@@ -157,6 +157,31 @@ final class AgentClient {
         }
     }
 
+    /// GET a raw file response (e.g. the CSV log download) and write it to a temporary file.
+    /// The caller shares or reads the returned URL; the file lives in the app's temporary directory.
+    func downloadFile(_ path: String) async throws -> URL {
+        let request = try makeRequest(method: "GET", path: path, body: nil, authenticated: true)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError {
+            throw AgentClient.translate(error)
+        } catch {
+            throw AgentError.networkError(error)
+        }
+        guard let http = response as? HTTPURLResponse else { throw AgentError.serverUnreachable }
+        guard (200...299).contains(http.statusCode) else {
+            let message = String(data: data, encoding: .utf8) ?? "HTTP 状态码 \(http.statusCode)"
+            throw AgentError.serverError(message)
+        }
+        let name = path.split(separator: "/").last.map(String.init) ?? "download.csv"
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("u60-\(UUID().uuidString.prefix(8))-\(name)")
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
     // MARK: - Internal
 
     /// Runs a request whose response is the `{ ok, data, error }` envelope and hands back the raw

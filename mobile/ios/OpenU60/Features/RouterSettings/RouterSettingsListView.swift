@@ -15,16 +15,22 @@ struct RouterSettingsListView: View {
         case sim
         case routerESim
         case simServices
+        case simTools
         case wifi
         case guestWiFi
+        case wifiUplink
         case apn
         case lan
         case dns
         case firewall
         case telemetryBlocker
+        case adBlock
         case vpnPassthrough
         case qos
         case deviceControls
+        case systemTime
+        case dataPlan
+        case alerts
     }
 
     // MARK: - Body
@@ -64,6 +70,10 @@ struct RouterSettingsListView: View {
                     NavigationLink(value: Route.simServices) {
                         Label("SIM 服务", systemImage: "phone.badge.waveform")
                     }
+
+                    NavigationLink(value: Route.simTools) {
+                        Label("SIM 工具", systemImage: "simcard.2")
+                    }
                 }
 
                 Section("连接") {
@@ -73,6 +83,10 @@ struct RouterSettingsListView: View {
 
                     NavigationLink(value: Route.guestWiFi) {
                         Label("访客 WiFi", systemImage: "person.2")
+                    }
+
+                    NavigationLink(value: Route.wifiUplink) {
+                        Label("Wi-Fi 中继", systemImage: "wifi.router")
                     }
 
                     NavigationLink(value: Route.apn) {
@@ -97,6 +111,10 @@ struct RouterSettingsListView: View {
                         Label("遥测拦截", systemImage: "eye.slash")
                     }
 
+                    NavigationLink(value: Route.adBlock) {
+                        Label("广告拦截", systemImage: "hand.raised.slash")
+                    }
+
                     NavigationLink(value: Route.vpnPassthrough) {
                         Label("VPN 客户端", systemImage: "lock.shield")
                     }
@@ -111,6 +129,18 @@ struct RouterSettingsListView: View {
                 Section("系统") {
                     NavigationLink(value: Route.deviceControls) {
                         Label("设备控制", systemImage: "power")
+                    }
+
+                    NavigationLink(value: Route.systemTime) {
+                        Label("系统时间", systemImage: "clock")
+                    }
+
+                    NavigationLink(value: Route.dataPlan) {
+                        Label("流量套餐", systemImage: "chart.bar.doc.horizontal")
+                    }
+
+                    NavigationLink(value: Route.alerts) {
+                        Label("通知中心", systemImage: "bell.badge")
                     }
                 }
             }
@@ -158,6 +188,10 @@ struct RouterSettingsListView: View {
             PushedModelHost(STKViewModel(client: client, authManager: authManager)) {
                 STKMenuView(viewModel: $0)
             }
+        case .simTools:
+            PushedModelHost(SIMToolsViewModel(client: client, authManager: authManager)) {
+                SIMToolsView(viewModel: $0)
+            }
         case .wifi:
             PushedModelHost(WiFiSettingsViewModel(client: client, authManager: authManager)) {
                 WiFiSettingsView(viewModel: $0)
@@ -165,6 +199,10 @@ struct RouterSettingsListView: View {
         case .guestWiFi:
             PushedModelHost(GuestWiFiSettingsViewModel(client: client, authManager: authManager)) {
                 GuestWiFiSettingsView(viewModel: $0)
+            }
+        case .wifiUplink:
+            PushedModelHost(WiFiUplinkViewModel(client: client, authManager: authManager)) {
+                WiFiUplinkView(viewModel: $0)
             }
         case .apn:
             PushedModelHost(APNViewModel(client: client, authManager: authManager)) {
@@ -186,6 +224,10 @@ struct RouterSettingsListView: View {
             PushedModelHost(TelemetryBlockerViewModel(client: client, authManager: authManager)) {
                 TelemetryBlockerView(viewModel: $0)
             }
+        case .adBlock:
+            PushedModelHost(AdBlockViewModel(client: client, authManager: authManager)) {
+                AdBlockView(viewModel: $0)
+            }
         case .vpnPassthrough:
             PushedModelHost(VPNPassthroughViewModel(client: client, authManager: authManager)) {
                 VPNPassthroughView(viewModel: $0)
@@ -197,6 +239,18 @@ struct RouterSettingsListView: View {
         case .deviceControls:
             PushedModelHost(DeviceControlViewModel(client: client, authManager: authManager)) {
                 DeviceControlView(viewModel: $0)
+            }
+        case .systemTime:
+            PushedModelHost(SystemTimeViewModel(client: client, authManager: authManager)) {
+                SystemTimeView(viewModel: $0)
+            }
+        case .dataPlan:
+            PushedModelHost(DataPlanViewModel(client: client, authManager: authManager)) {
+                DataPlanView(viewModel: $0)
+            }
+        case .alerts:
+            PushedModelHost(AlertsViewModel(client: client, authManager: authManager)) {
+                AlertsView(viewModel: $0)
             }
         }
     }
