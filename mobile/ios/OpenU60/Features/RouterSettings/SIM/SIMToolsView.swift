@@ -87,6 +87,38 @@ struct SIMToolsView: View {
             }
 
             Section {
+                HStack {
+                    Text("请求号")
+                    Spacer()
+                    TextField("60-120", text: $viewModel.profileID)
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: 100)
+                }
+                Button {
+                    Task { await viewModel.sendProfile() }
+                } label: {
+                    HStack {
+                        if viewModel.isSending {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                        Text("发送 TERMINAL PROFILE")
+                    }
+                }
+                .disabled(viewModel.isSending)
+                if !viewModel.profileResult.isEmpty {
+                    Text(viewModel.profileResult)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("终端能力配置")
+            } footer: {
+                Text("向 SIM 卡发送 TERMINAL PROFILE（TS 51.014）宣告终端能力，默认请求号 68。")
+            }
+
+            Section {
                 TextField("十六进制数据（不含 80 C2 头）", text: $viewModel.envelopeInput)
                     .font(.footnote.monospaced())
                     .autocorrectionDisabled()

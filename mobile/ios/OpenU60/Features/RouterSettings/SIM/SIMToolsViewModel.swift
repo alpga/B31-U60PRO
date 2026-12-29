@@ -8,6 +8,8 @@ final class SIMToolsViewModel {
     var envelopeInput = ""
     var envelopeStatus = ""
     var envelopeResponse = ""
+    var profileID = "68"
+    var profileResult = ""
     var isLoading = false
     var isSending = false
     var message: String?
@@ -33,6 +35,23 @@ final class SIMToolsViewModel {
             showMessage("加载失败：\(error.localizedDescription)", isError: true)
         }
         isLoading = false
+    }
+
+    func sendProfile() async {
+        guard let id = Int(profileID.trimmingCharacters(in: .whitespaces)), (60...120).contains(id) else {
+            showMessage("请求号必须是 60-120 的整数", isError: true)
+            return
+        }
+        isSending = true
+        message = nil
+        do {
+            let data = try await client.postJSON("/api/stk/profile", body: ["id": id])
+            let reason = JSONValue.string(data["reason"])
+            profileResult = reason.isEmpty ? "已发送终端能力配置（请求号 \(id)）" : reason
+        } catch {
+            showMessage("发送失败：\(error.localizedDescription)", isError: true)
+        }
+        isSending = false
     }
 
     func sendEnvelope() async {
