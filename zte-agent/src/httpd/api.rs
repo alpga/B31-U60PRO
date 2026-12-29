@@ -83,6 +83,9 @@ pub async fn api_entry(State(ctx): State<Ctx>, req: Request) -> Response {
             }
             Err(_) => finish_early(headers, body.into_data_stream(), 0, busy()).await,
         },
+        Pre::LogDownload { path, filename } => {
+            finish_early(headers, body.into_data_stream(), 0, log_download(path, filename)).await
+        }
         Pre::LanUpload => match Arc::clone(&ctx.lan).try_acquire_owned() {
             Ok(permit) => {
                 server::encode(lan_test::upload(body, permit, ctx.body_wait).await).into_response()
@@ -155,6 +158,53 @@ pub async fn api_entry(State(ctx): State<Ctx>, req: Request) -> Response {
                     .await,
             )
         }
+    }
+}
+
+/// `GET /api/logger/{signal,connection}/download`: stream the CSV snapshot
+/// (length taken before streaming, so a running logger cannot extend it).
+fn log_download(path: &'static str, filename: &'static str) -> Response {
+    use std::io::Read;
+    match crate::logging::open_download(path) {
+        Ok((file, len)) => {
+            let body = Body::from_stream(futures_util::stream::unfold(
+                (file, len),
+                move |(mut file, left)| async move {
+                    if left == 0 {
+                        return None;
+                    }
+                    let want = left.min(64 * 1024) as usize;
+                    let mut buf = vec![0u8; want];
+                    let mut got = 0usize;
+                    while got < want {
+                        match file.read(&mut buf[got..]) {
+                            Ok(0) => break,
+                            Ok(n) => got += n,
+                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                            Err(_) => break,
+                        }
+                    }
+                    if got == 0 {
+                        return None;
+                    }
+                    buf.truncate(got);
+                    Some((Ok::<_, std::io::Error>(axum::body::Bytes::from(buf)), (file, left - got as u64)))
+                },
+            ));
+            let mut resp = Response::new(body);
+            let h = resp.headers_mut();
+            h.insert(CONTENT_TYPE, HeaderValue::from_static("text/csv; charset=utf-8"));
+            h.insert(CONTENT_LENGTH, HeaderValue::from(len));
+            h.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+            if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")) {
+                h.insert(axum::http::header::CONTENT_DISPOSITION, v);
+            }
+            resp
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            json_reply(404, &server::error_body("日志文件不存在"))
+        }
+        Err(e) => json_reply(500, &server::error_body(&format!("读取日志失败: {e}"))),
     }
 }
 

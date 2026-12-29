@@ -95,6 +95,8 @@ pub enum Pre {
     Login,
     LanDownload { size: usize },
     LanUpload,
+    /// `GET /api/logger/{signal,connection}/download`: snapshot CSV file.
+    LogDownload { path: &'static str, filename: &'static str },
     /// Authenticated JPEG/PNG upload for the bounded eSIM QR decoder.
     EsimQr,
     /// `GET /api/events`: a stream for this bearer token.
@@ -144,6 +146,18 @@ pub fn precheck(req: &ReqInfo, env: &PreEnv) -> Pre {
             return Pre::LanDownload { size: size.min(LAN_DOWNLOAD_MAX) };
         }
         (Method::Post, "/api/lan/upload") => return Pre::LanUpload,
+        (Method::Get, "/api/logger/signal/download") => {
+            return Pre::LogDownload {
+                path: signal_logger::LOG_PATH,
+                filename: "signal_log.csv",
+            };
+        }
+        (Method::Get, "/api/logger/connection/download") => {
+            return Pre::LogDownload {
+                path: connection_logger::LOG_PATH,
+                filename: "connection_log.csv",
+            };
+        }
         (Method::Post, "/api/esim/qr") => {
             return if principal.is_some() {
                 Pre::EsimQr
