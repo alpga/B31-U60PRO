@@ -1,0 +1,27 @@
+#!/bin/sh /etc/rc.common
+# u60-voiced: VoNR/VoLTE 语音守护（SIP + QAHW PCM 桥接）。
+# /data 是独立分区，可能晚于 rc.d 挂载；agm_server 的 ready 文件也要等。
+START=96
+STOP=10
+USE_PROCD=1
+
+start_service() {
+	for i in $(seq 1 30); do
+		[ -x /data/bin/u60-voiced ] && break
+		sleep 1
+	done
+	[ -x /data/bin/u60-voiced ] || return 0
+	for i in $(seq 1 20); do
+		[ -e /tmp/mbb_agm_server_ready ] && break
+		sleep 1
+	done
+	# 原厂 INPUT 默认 DROP，放行局域网 SIP/RTP
+	for p in 5060 16384; do
+		iptables -C INPUT -i br-lan -p udp --dport $p -j ACCEPT 2>/dev/null || \
+			iptables -I INPUT -i br-lan -p udp --dport $p -j ACCEPT 2>/dev/null
+	done
+	procd_open_instance
+	procd_set_param command /bin/sh -c "exec /data/bin/u60-voiced >>/tmp/voiced.log 2>&1"
+	procd_set_param respawn 3600 5 5
+	procd_close_instance
+}
